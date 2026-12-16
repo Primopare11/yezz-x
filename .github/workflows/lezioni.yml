@@ -5,6 +5,7 @@ on:
     inputs:
       ultime: { description: "Tratta come nuove le ultime N lezioni (0 = solo le davvero nuove)", default: "0" }
       clip: { description: "Prova: manda in coda solo il clip con questo numero (vuoto = giro normale)", default: "" }
+      coda: { description: "Solo lettura: elenca la coda di Buffer e lo stato di questi ID (separati da spazi)", default: "" }
       diagnosi: { description: "Solo diagnosi dell'API di Buffer (schema e conteggio coda), senza pubblicare", type: boolean, default: false }
 permissions: { contents: write }
 concurrency: lezioni
@@ -18,15 +19,19 @@ jobs:
         if: ${{ inputs.diagnosi }}
         run: python3 lezioni_x.py --diagnosi
         env: { BUFFER_TOKEN: "${{ secrets.BUFFER_TOKEN }}" }
-      - if: ${{ !inputs.diagnosi }}
+      - name: Stato della coda
+        if: ${{ inputs.coda }}
+        run: python3 lezioni_x.py --coda $IDS
+        env: { BUFFER_TOKEN: "${{ secrets.BUFFER_TOKEN }}", IDS: "${{ inputs.coda }}" }
+      - if: ${{ !inputs.diagnosi && !inputs.coda }}
         run: python3 lezioni_x.py --ultime "${{ inputs.ultime || 0 }}" --clip "${{ inputs.clip }}"
         env: { VIDEO_URL_BASE: "${{ vars.VIDEO_URL_BASE }}", BUFFER_TOKEN: "${{ secrets.BUFFER_TOKEN }}" }
       - name: Salva stato e video
-        if: ${{ !inputs.diagnosi }}
+        if: ${{ !inputs.diagnosi && !inputs.coda }}
         run: |
           git config user.name "lezioni-x"; git config user.email "lezioni-x@users.noreply.github.com"
           git add stato video; git diff --cached --quiet || { git commit -m "Nuove lezioni"; git push; }
       - name: Post in coda su Buffer
-        if: ${{ !inputs.diagnosi }}
+        if: ${{ !inputs.diagnosi && !inputs.coda }}
         env: { BUFFER_TOKEN: "${{ secrets.BUFFER_TOKEN }}", BUFFER_CHANNEL_ID: "${{ vars.BUFFER_CHANNEL_ID }}" }
         run: python3 lezioni_x.py --buffer

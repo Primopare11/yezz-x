@@ -125,6 +125,21 @@ def diagnosi_buffer():
     print(json.dumps(buffer_api(token, "{ __schema { queryType { fields { name args { name type { name kind } } } } } }"), indent=1)[:6000])
     print("Post in coda:", post_in_coda(token))
 
+def stato_coda(ids):
+    """Sola lettura: elenca i post in coda, in invio o falliti, e lo stato dei post richiesti."""
+    token = os.environ.get("BUFFER_TOKEN") or sys.exit("Serve BUFFER_TOKEN.")
+    campi = "id status dueAt sentAt channelId text error { message } assets { mimeType }"
+    def riga(p): print("POST", p["id"], p["status"], p.get("sentAt") or p.get("dueAt"), p["channelId"], [a["mimeType"] for a in p["assets"]], (p.get("error") or {}).get("message", ""), "|", p["text"].split("\n")[0][:70])
+    for o in buffer_api(token, "{ account { organizations { id } } }")["data"]["account"]["organizations"]:
+        r = buffer_api(token, "query($i: PostsInput!) { posts(input: $i, first: 100) { edges { node { " + campi + " } } } }", {"i": {"organizationId": o["id"], "filter": {"status": ["scheduled", "sending", "error"]}}})
+        if "data" not in r or r.get("errors"): sys.exit(f"Buffer: {r}")
+        for e in r["data"]["posts"]["edges"]: riga(e["node"])
+    for i in ids:
+        print("CERCATO", i)
+        r = buffer_api(token, "query($i: PostInput!) { post(input: $i) { " + campi + " } }", {"i": {"id": i}})
+        if (r.get("data") or {}).get("post"): riga(r["data"]["post"])
+        else: print("  non trovato:", r.get("errors"))
+
 def manda_a_buffer():
     """Crea in Buffer un post in coda (negli slot dello schedule, non bozza; per le bozze: saveToDraft True) per ogni uscita/*.json. Serve BUFFER_TOKEN e BUFFER_CHANNEL_ID; il video deve avere un indirizzo pubblico (VIDEO_URL_BASE)."""
     token, canale = os.environ.get("BUFFER_TOKEN"), os.environ.get("BUFFER_CHANNEL_ID")
@@ -180,9 +195,10 @@ def archivio(cfg, vecchi, feed_urls, preparati, prova):
     if not prova: usati_f.write_text(json.dumps(sorted(usati), indent=1))
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--prova", action="store_true"); ap.add_argument("--ultime", type=int, default=0, help="tratta come nuove le ultime N lezioni della sitemap, anche se già viste"); ap.add_argument("--diagnosi", action="store_true", help="stampa lo schema dell'API di Buffer e il conteggio della coda"); ap.add_argument("--buffer", action="store_true", help="manda a Buffer (bozza) le lezioni preparate in uscita/"); ap.add_argument("--clip", default="", help="prepara solo il clip con questo numero (item=N) preso dall'archivio, per una prova"); ap.add_argument("--config", default=str(RADICE / "config.json"))
+    ap = argparse.ArgumentParser(); ap.add_argument("--prova", action="store_true"); ap.add_argument("--ultime", type=int, default=0, help="tratta come nuove le ultime N lezioni della sitemap, anche se già viste"); ap.add_argument("--diagnosi", action="store_true", help="stampa lo schema dell'API di Buffer e il conteggio della coda"); ap.add_argument("--buffer", action="store_true", help="manda a Buffer (bozza) le lezioni preparate in uscita/"); ap.add_argument("--clip", default="", help="prepara solo il clip con questo numero (item=N) preso dall'archivio, per una prova"); ap.add_argument("--coda", nargs="*", help="elenca la coda di Buffer (sola lettura) e lo stato degli ID indicati"); ap.add_argument("--config", default=str(RADICE / "config.json"))
     a = ap.parse_args(); cfg = json.loads(Path(a.config).read_text())
     if a.diagnosi: return diagnosi_buffer()
+    if a.coda is not None: return stato_coda(a.coda)
     if a.buffer: return manda_a_buffer()
     if a.clip:
         tutti = archivio_completo(cfg)
