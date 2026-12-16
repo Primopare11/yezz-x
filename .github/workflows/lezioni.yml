@@ -6,6 +6,7 @@ on:
       ultime: { description: "Tratta come nuove le ultime N lezioni (0 = solo le davvero nuove)", default: "0" }
       clip: { description: "Prova: manda in coda solo il clip con questo numero (vuoto = giro normale)", default: "" }
       coda: { description: "Solo lettura: elenca la coda di Buffer e lo stato di questi ID (separati da spazi)", default: "" }
+      cancella: { description: "Cancella da Buffer il post con questo ID, prima del resto del giro (vuoto = niente)", default: "" }
       diagnosi: { description: "Solo diagnosi dell'API di Buffer (schema e conteggio coda), senza pubblicare", type: boolean, default: false }
 permissions: { contents: write }
 concurrency: lezioni
@@ -19,6 +20,10 @@ jobs:
         if: ${{ inputs.diagnosi }}
         run: python3 lezioni_x.py --diagnosi
         env: { BUFFER_TOKEN: "${{ secrets.BUFFER_TOKEN }}" }
+      - name: Cancella un post
+        if: ${{ inputs.cancella }}
+        run: python3 lezioni_x.py --cancella "$ID"
+        env: { BUFFER_TOKEN: "${{ secrets.BUFFER_TOKEN }}", ID: "${{ inputs.cancella }}" }
       - name: Stato della coda
         if: ${{ inputs.coda }}
         run: python3 lezioni_x.py --coda $IDS

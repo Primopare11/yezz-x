@@ -140,6 +140,13 @@ def stato_coda(ids):
         if (r.get("data") or {}).get("post"): riga(r["data"]["post"])
         else: print("  non trovato:", r.get("errors"))
 
+def cancella_post(i):
+    """Cancella da Buffer un post per ID; si ferma con errore se Buffer non conferma."""
+    token = os.environ.get("BUFFER_TOKEN") or sys.exit("Serve BUFFER_TOKEN.")
+    r = buffer_api(token, "mutation($i: DeletePostInput!) { deletePost(input: $i) { __typename ... on DeletePostSuccess { id } } }", {"i": {"id": i}})
+    if ((r.get("data") or {}).get("deletePost") or {}).get("__typename") != "DeletePostSuccess": sys.exit(f"Cancellazione non riuscita: {r}")
+    print("CANCELLATO", i)
+
 def manda_a_buffer():
     """Crea in Buffer un post in coda (negli slot dello schedule, non bozza; per le bozze: saveToDraft True) per ogni uscita/*.json. Serve BUFFER_TOKEN e BUFFER_CHANNEL_ID; il video deve avere un indirizzo pubblico (VIDEO_URL_BASE)."""
     token, canale = os.environ.get("BUFFER_TOKEN"), os.environ.get("BUFFER_CHANNEL_ID")
@@ -195,10 +202,11 @@ def archivio(cfg, vecchi, feed_urls, preparati, prova):
     if not prova: usati_f.write_text(json.dumps(sorted(usati), indent=1))
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--prova", action="store_true"); ap.add_argument("--ultime", type=int, default=0, help="tratta come nuove le ultime N lezioni della sitemap, anche se già viste"); ap.add_argument("--diagnosi", action="store_true", help="stampa lo schema dell'API di Buffer e il conteggio della coda"); ap.add_argument("--buffer", action="store_true", help="manda a Buffer (bozza) le lezioni preparate in uscita/"); ap.add_argument("--clip", default="", help="prepara solo il clip con questo numero (item=N) preso dall'archivio, per una prova"); ap.add_argument("--coda", nargs="*", help="elenca la coda di Buffer (sola lettura) e lo stato degli ID indicati"); ap.add_argument("--config", default=str(RADICE / "config.json"))
+    ap = argparse.ArgumentParser(); ap.add_argument("--prova", action="store_true"); ap.add_argument("--ultime", type=int, default=0, help="tratta come nuove le ultime N lezioni della sitemap, anche se già viste"); ap.add_argument("--diagnosi", action="store_true", help="stampa lo schema dell'API di Buffer e il conteggio della coda"); ap.add_argument("--buffer", action="store_true", help="manda a Buffer (bozza) le lezioni preparate in uscita/"); ap.add_argument("--clip", default="", help="prepara solo il clip con questo numero (item=N) preso dall'archivio, per una prova"); ap.add_argument("--coda", nargs="*", help="elenca la coda di Buffer (sola lettura) e lo stato degli ID indicati"); ap.add_argument("--cancella", default="", help="cancella da Buffer il post con questo ID"); ap.add_argument("--config", default=str(RADICE / "config.json"))
     a = ap.parse_args(); cfg = json.loads(Path(a.config).read_text())
     if a.diagnosi: return diagnosi_buffer()
     if a.coda is not None: return stato_coda(a.coda)
+    if a.cancella: return cancella_post(a.cancella)
     if a.buffer: return manda_a_buffer()
     if a.clip:
         tutti = archivio_completo(cfg)
