@@ -180,10 +180,19 @@ def archivio(cfg, vecchi, feed_urls, preparati, prova):
     if not prova: usati_f.write_text(json.dumps(sorted(usati), indent=1))
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--prova", action="store_true"); ap.add_argument("--ultime", type=int, default=0, help="tratta come nuove le ultime N lezioni della sitemap, anche se già viste"); ap.add_argument("--diagnosi", action="store_true", help="stampa lo schema dell'API di Buffer e il conteggio della coda"); ap.add_argument("--buffer", action="store_true", help="manda a Buffer (bozza) le lezioni preparate in uscita/"); ap.add_argument("--config", default=str(RADICE / "config.json"))
+    ap = argparse.ArgumentParser(); ap.add_argument("--prova", action="store_true"); ap.add_argument("--ultime", type=int, default=0, help="tratta come nuove le ultime N lezioni della sitemap, anche se già viste"); ap.add_argument("--diagnosi", action="store_true", help="stampa lo schema dell'API di Buffer e il conteggio della coda"); ap.add_argument("--buffer", action="store_true", help="manda a Buffer (bozza) le lezioni preparate in uscita/"); ap.add_argument("--clip", default="", help="prepara solo il clip con questo numero (item=N) preso dall'archivio, per una prova"); ap.add_argument("--config", default=str(RADICE / "config.json"))
     a = ap.parse_args(); cfg = json.loads(Path(a.config).read_text())
     if a.diagnosi: return diagnosi_buffer()
     if a.buffer: return manda_a_buffer()
+    if a.clip:
+        tutti = archivio_completo(cfg)
+        u = next((x for x in tutti if x.endswith(f"item={a.clip}")), None) or sys.exit(f"Clip {a.clip} non trovato nell'archivio.")
+        (RADICE / "uscita").mkdir(exist_ok=True)
+        print("→ (prova)", u); prepara(u, tutti[u], cfg)
+        if not a.prova:                                            # segnato come usato: l'archivio non lo ripesca
+            f = RADICE / "stato" / "archivio.json"
+            f.write_text(json.dumps(sorted(set(json.loads(f.read_text()) if f.exists() else []) | {u}), indent=1))
+        return
     feed = leggi_feed(cfg["feed_url"]) if cfg.get("feed_url") else None   # con il feed non serve né la sitemap né la lettura delle pagine
     if feed is None and ("INSERISCI" in cfg["sitemap_url"] or "INSERISCI" in cfg["filtro_lezioni"]):
         sys.exit("Compila prima config.json: indirizzo della sitemap e filtro delle lezioni.")
