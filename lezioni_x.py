@@ -80,6 +80,14 @@ def converti(gif_bytes, destinazione, tetto_mb, ingrandisci=False):
     if mb > tetto_mb: print(f"  attenzione: l'MP4 pesa {mb:.1f} MB, oltre il tetto di {tetto_mb} MB", file=sys.stderr)
     return mb
 
+def fermo(dati):
+    """True se l'anteprima è un'immagine fissa (JPG, PNG o GIF di un solo fotogramma): va pubblicata come immagine, non come video."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", "-"], input=dati, capture_output=True, check=True)
+    return r.stdout.strip() == b"1"
+
+def salva_immagine(dati, destinazione, ingrandisci=False):
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", "-", "-frames:v", "1", "-vf", "scale=iw*2:ih*2:flags=lanczos" if ingrandisci else "null", "-q:v", "2", str(destinazione)], input=dati, check=True)
+
 def nome_sicuro(url):
     # l'ultimo pezzo dell'indirizzo (lo «slug») è unico per ogni video; si tiene l'inizio, non la fine
     u = urlparse(url); pezzi = [x for x in u.path.split("/") if x]
@@ -87,10 +95,10 @@ def nome_sicuro(url):
     if "item=" in u.query: base += "-" + u.query                   # yezzclips: tutte le pagine sono store_view.php, cambia solo ?item=N
     return re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-")[:100] or "lezione"
 
-def link_video(nome):
+def link_video(file):
     repo = os.environ.get("GITHUB_REPOSITORY")                    # su GitHub Actions: «utente/repository»
-    if repo: return f"https://github.com/{repo}/raw/main/video/{nome}.mp4"   # scarica il file direttamente
-    return f"`video/{nome}.mp4`"
+    if repo: return f"https://github.com/{repo}/raw/main/video/{file}"   # scarica il file direttamente
+    return f"`video/{file}`"
 
 def buffer_api(token, query, variabili=None):
     req = urllib.request.Request("https://api.buffer.com", json.dumps({"query": query, "variables": variabili or {}}).encode(),
@@ -125,7 +133,7 @@ def manda_a_buffer():
     for f in sorted((RADICE / "uscita").glob("*.json")):
         d = json.loads(f.read_text())
         i = {"text": d["testo"], "channelId": canale, "schedulingType": "automatic", "mode": "addToQueue", "saveToDraft": False}
-        if d["video"]: i["assets"] = [{"video": {"url": d["video"]}}]
+        if d["media"]: i["assets"] = [{d["tipo"]: {"url": d["media"]}}]
         req = urllib.request.Request("https://api.buffer.com", json.dumps({"query": q, "variables": {"i": i}}).encode(),
                                      {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
         try: r = json.load(urllib.request.urlopen(req, timeout=60))
@@ -133,16 +141,21 @@ def manda_a_buffer():
         print(f.stem, "→", r)
 
 def prepara(u, l, cfg):
-    testo = componi_testo(l, cfg); nome = nome_sicuro(u); mp4 = RADICE / "video" / f"{nome}.mp4"; avviso = ""
+    testo = componi_testo(l, cfg); nome = nome_sicuro(u); avviso = ""; tipo = "video"; file = f"{nome}.mp4"
     if l["gif"]:
-        tetto = cfg.get("peso_massimo_mb_mp4", 15)
-        mb = converti(scarica(l["gif"], binario=True, limite=60 * 1024 * 1024), mp4, tetto, cfg.get("raddoppia_risoluzione", False)); print(f"  MP4 {mb:.1f} MB")
-        if mb > tetto: avviso = f"\n\n⚠️ L'MP4 pesa {mb:.1f} MB, oltre il limite di {tetto} MB di Buffer: va ridotto prima di caricarlo."
+        tetto = cfg.get("peso_massimo_mb_mp4", 15); ingrandisci = cfg.get("raddoppia_risoluzione", False)
+        dati = scarica(l["gif"], binario=True, limite=60 * 1024 * 1024)
+        if fermo(dati):
+            tipo = "image"; file = f"{nome}.jpg"
+            salva_immagine(dati, RADICE / "video" / file, ingrandisci); print("  immagine fissa → JPG")
+        else:
+            mb = converti(dati, RADICE / "video" / file, tetto, ingrandisci); print(f"  MP4 {mb:.1f} MB")
+            if mb > tetto: avviso = f"\n\n⚠️ L'MP4 pesa {mb:.1f} MB, oltre il limite di {tetto} MB di Buffer: va ridotto prima di caricarlo."
     else: avviso = "\n\n⚠️ Non ho trovato la GIF di anteprima in questa pagina: il video va aggiunto a mano."
     (RADICE / "uscita" / f"{nome}.titolo.txt").write_text(f"Nuova lezione: {l['titolo']}"[:200])
     (RADICE / "uscita" / f"{nome}.md").write_text(
-        f"Testo del post (copialo in Buffer):\n\n```\n{testo}\n```\n\nVideo: {link_video(nome)}{avviso}\n\nPagina: {u}\n")
-    (RADICE / "uscita" / f"{nome}.json").write_text(json.dumps({"testo": testo, "video": f"{os.environ.get('VIDEO_URL_BASE', '').rstrip('/')}/{nome}.mp4" if os.environ.get("VIDEO_URL_BASE") and l["gif"] else ""}))
+        f"Testo del post (copialo in Buffer):\n\n```\n{testo}\n```\n\n{'Immagine' if tipo == 'image' else 'Video'}: {link_video(file)}{avviso}\n\nPagina: {u}\n")
+    (RADICE / "uscita" / f"{nome}.json").write_text(json.dumps({"testo": testo, "tipo": tipo, "media": f"{os.environ.get('VIDEO_URL_BASE', '').rstrip('/')}/{file}" if os.environ.get("VIDEO_URL_BASE") and l["gif"] else ""}))
     print("  testo:", testo.replace("\n", " | "))
 
 def archivio(cfg, vecchi, feed_urls, preparati, prova):
